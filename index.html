@@ -530,7 +530,38 @@
             const saved = localStorage.getItem(key);
             try { return saved ? JSON.parse(saved) : def; } catch(e) { return def; }
         };
-        const setStorage = (key, val) => localStorage.setItem(key, JSON.stringify(val));
+        // localStorage จุได้ราว 5MB — ข้อมูลจาก Cloud (BOM/รูป/ประวัติ) ใหญ่เกินเมื่อไหร่ setItem จะ throw QuotaExceededError
+        // ถ้าปล่อยให้ throw ใน useEffect React จะถอดทั้งแอปออกจนเป็นจอขาว จึงกันไว้ตรงนี้: บันทึกไม่ลงก็แค่ไม่ได้แคช
+        // และลบค่าเก่าของ key นั้นทิ้ง ไม่ให้เปิดครั้งหน้าได้ข้อมูลเก่าค้าง (เดี๋ยว sync จาก Cloud ใหม่อยู่แล้ว)
+        const setStorage = (key, val) => {
+            try { localStorage.setItem(key, JSON.stringify(val)); return true; }
+            catch (e) {
+                console.warn('บันทึกแคชในเครื่องไม่สำเร็จ:', key, e);
+                try { localStorage.removeItem(key); } catch (_) {}
+                return false;
+            }
+        };
+
+        // กันจอขาว: ถ้าส่วนไหน render พัง ให้แสดงข้อความ error แทน ไม่ให้ React ถอดทั้งแอปออก
+        class ErrorBoundary extends React.Component {
+            constructor(props) { super(props); this.state = { error: null }; }
+            static getDerivedStateFromError(error) { return { error }; }
+            componentDidCatch(error, info) { console.error('UI crashed:', error, info && info.componentStack); }
+            render() {
+                if (!this.state.error) return this.props.children;
+                return (
+                    <div className="m-4 p-6 bg-white border border-red-200 rounded-xl shadow-sm max-w-xl">
+                        <div className="text-red-600 font-bold text-lg mb-2">หน้านี้เกิดข้อผิดพลาด</div>
+                        <div className="text-sm text-slate-600 mb-1">{this.props.label ? `(${this.props.label}) ` : ''}ส่วนอื่นของโปรแกรมยังใช้งานได้ตามปกติ</div>
+                        <pre className="text-xs bg-slate-50 border rounded p-2 my-3 whitespace-pre-wrap break-all text-slate-500">{String((this.state.error && (this.state.error.stack || this.state.error.message)) || this.state.error).slice(0, 800)}</pre>
+                        <div className="flex gap-2">
+                            <button onClick={() => this.setState({ error: null })} className="px-4 py-2 bg-blue-600 text-white rounded-lg font-bold">ลองใหม่</button>
+                            <button onClick={() => window.location.reload()} className="px-4 py-2 bg-slate-100 rounded-lg">รีโหลดหน้า</button>
+                        </div>
+                    </div>
+                );
+            }
+        }
 
         const exportToExcel = (data, fileName, sheetName = "Sheet1") => {
             const ws = XLSX.utils.json_to_sheet(data);
@@ -993,7 +1024,7 @@
                         <div className="flex-1 relative min-h-0">
                             {tabs.map(t => (
                                 <main key={t.id} className={`absolute inset-0 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8 ${t.id === activeId ? '' : 'hidden'}`}>
-                                    {renderView(t.view)}
+                                    <ErrorBoundary label={VIEW_BY_ID[t.view]?.label}>{renderView(t.view)}</ErrorBoundary>
                                 </main>
                             ))}
                         </div>
@@ -4386,7 +4417,7 @@
         };
 
         const root = ReactDOM.createRoot(document.getElementById('root'));
-        root.render(<App />);
+        root.render(<ErrorBoundary><App /></ErrorBoundary>);
     </script>
 </body>
 </html>
